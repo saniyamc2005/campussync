@@ -1,0 +1,320 @@
+import { useState, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Calendar, Clock, MapPin, X, Loader, BookOpen, LogOut } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+import Swal from "sweetalert2";
+
+const API = "http://localhost:5000/api";
+
+const statusConfig = {
+  Pending:   { color: "bg-yellow-100 text-yellow-700 border-yellow-200", icon: "⏳" },
+  Approved:  { color: "bg-green-100 text-green-700 border-green-200",   icon: "✅" },
+  Rejected:  { color: "bg-red-100 text-red-700 border-red-200",         icon: "❌" },
+  Completed: { color: "bg-blue-100 text-blue-700 border-blue-200",      icon: "🏁" },
+  Cancelled: { color: "bg-gray-100 text-gray-500 border-gray-200",      icon: "🚫" },
+};
+
+export default function MyBookings() {
+  const navigate = useNavigate();
+
+  // Read user from localStorage directly — most reliable approach
+  const [user] = useState(() => {
+    try {
+      const a = localStorage.getItem('campussync_user');
+      const b = localStorage.getItem('user');
+      const raw = a || b;
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch { return null; }
+  });
+
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState("All");
+
+  useEffect(() => {
+    if (!user) { navigate('/auth'); return; }
+    fetchBookings();
+  }, [user]);
+
+  const fetchBookings = async () => {
+    try {
+      setLoading(true);
+
+      // Debug log — check this in browser console
+      console.log('👤 Current user:', user);
+      console.log('🔗 Fetching:', `${API}/bookings/user/${user.id}`);
+
+      const res = await axios.get(`${API}/bookings/user/${user.id}`);
+      console.log('📋 Bookings received:', res.data);
+      setBookings(res.data);
+    } catch (err) {
+      console.error('Bookings fetch error:', err);
+      Swal.fire({
+        icon: 'error',
+        title: 'Could not load bookings',
+        text: err.response?.data?.message || 'Is the backend running on port 5000?',
+        background: '#fff'
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCancel = async (bookingId) => {
+    const result = await Swal.fire({
+      title: "Cancel Booking?",
+      text: "You can only cancel 30+ minutes before start time.",
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonColor: "#ef4444",
+      confirmButtonText: "Yes, Cancel It",
+      background: '#fff',
+    });
+
+    if (!result.isConfirmed) return;
+
+    try {
+      await axios.put(`${API}/bookings/${bookingId}/cancel`, { user_id: user.id });
+      Swal.fire({ 
+        title: "Cancelled!", 
+        icon: "success", 
+        timer: 1500, 
+        showConfirmButton: false,
+        background: '#fff'
+      });
+      fetchBookings();
+    } catch (err) {
+      Swal.fire("Cannot Cancel", err.response?.data?.message || "Error occurred", "error");
+    }
+  };
+
+  const handleReceipt = (booking) => {
+    const win = window.open('', '_blank');
+    win.document.write(`
+      <html>
+      <head>
+        <title>Booking Receipt #${booking.id}</title>
+        <style>
+          body { font-family: Arial, sans-serif; padding: 40px; color: #000; }
+          h1 { border-bottom: 3px solid #000; padding-bottom: 16px; }
+          .badge { background:#000; color:#fff; padding:4px 14px; border-radius:20px; font-size:13px; }
+          table { width:100%; border-collapse:collapse; margin-top:24px; }
+          td { padding:14px 10px; border-bottom:1px solid #eee; font-size:14px; }
+          td:first-child { font-weight:bold; width:35%; color:#555; }
+          .footer { margin-top:48px; text-align:center; color:#aaa; font-size:12px; }
+          @media print { button { display:none; } }
+        </style>
+      </head>
+      <body>
+        <h1>🎓 CampusSync — Booking Receipt</h1>
+        <p style="color:#666">Tontadarya College of Engineering</p>
+        <span class="badge">${booking.status}</span>
+        <table>
+          <tr><td>Booking ID</td><td>#${booking.id}</td></tr>
+          <tr><td>Student</td><td>${user.username}</td></tr>
+          <tr><td>Email</td><td>${user.email}</td></tr>
+          <tr><td>Resource</td><td>${booking.resource_name} (${booking.resource_type})</td></tr>
+          <tr><td>Location</td><td>${booking.location || 'Campus'}</td></tr>
+          <tr><td>Date</td><td>${new Date(booking.booking_date).toLocaleDateString('en-IN', { weekday:'long', year:'numeric', month:'long', day:'numeric' })}</td></tr>
+          <tr><td>Time</td><td>${booking.start_time} — ${booking.end_time}</td></tr>
+        </table>
+        <br/>
+        <button onclick="window.print()" style="padding:12px 24px;background:#000;color:#fff;border:none;cursor:pointer;border-radius:8px;font-size:14px;">
+          🖨️ Print / Save as PDF
+        </button>
+        <div class="footer">Generated by CampusSync • SkillSprint Hackathon 2026</div>
+      </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('campussync_user');
+    localStorage.removeItem('user');
+    navigate('/auth');
+  };
+
+  const filters = ["All", "Pending", "Approved", "Rejected", "Completed", "Cancelled"];
+  const filtered = filter === "All" ? bookings : bookings.filter(b => b.status === filter);
+
+  if (!user) return null;
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans pb-20">
+
+      {/* NAVBAR */}
+      <nav className="bg-white/80 backdrop-blur-md sticky top-0 z-40 border-b border-slate-100 px-8 py-4 flex justify-between items-center">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 bg-black rounded-xl flex items-center justify-center text-white font-black text-sm">CS</div>
+          <div>
+            <h1 className="text-lg font-black tracking-tighter leading-none uppercase">CampusSync</h1>
+            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">My Bookings • TCE</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => navigate('/dashboard')}
+            className="px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest text-slate-400 hover:bg-slate-100 transition-all"
+          >
+            Resources
+          </button>
+          <button
+            onClick={() => navigate('/my-bookings')}
+            className="px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest bg-black text-white"
+          >
+            My Bookings
+          </button>
+          <button
+            onClick={handleLogout}
+            className="p-3 hover:bg-red-50 text-slate-400 hover:text-red-500 rounded-2xl transition-all ml-2"
+          >
+            <LogOut size={18} />
+          </button>
+        </div>
+      </nav>
+
+      <div className="max-w-4xl mx-auto px-6 pt-10">
+
+        {/* Header */}
+        <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="mb-8">
+          <h2 className="text-4xl font-black tracking-tight mb-1">My Bookings</h2>
+          <p className="text-slate-400 font-medium italic">Track and manage your resource reservations</p>
+        </motion.div>
+
+        {/* Stats */}
+        <div className="grid grid-cols-3 gap-4 mb-8">
+          {["Pending", "Approved", "Completed"].map((status) => (
+            <div key={status} className="bg-white border border-slate-100 rounded-2xl p-4 text-center shadow-sm">
+              <p className="text-3xl font-black">{bookings.filter(b => b.status === status).length}</p>
+              <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">{status}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Filter Tabs */}
+        <div className="flex gap-2 flex-wrap mb-6">
+          {filters.map(f => (
+            <button
+              key={f}
+              onClick={() => setFilter(f)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-widest border transition-all ${
+                filter === f
+                  ? "bg-black text-white border-black"
+                  : "bg-white text-slate-400 border-slate-100 hover:border-slate-300"
+              }`}
+            >
+              {f}
+            </button>
+          ))}
+        </div>
+
+        {/* Bookings List */}
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-24 gap-4">
+            <Loader className="animate-spin w-8 h-8 text-slate-300" />
+            <p className="text-slate-300 font-bold uppercase text-xs tracking-widest">Loading your bookings...</p>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-24 text-slate-300">
+            <BookOpen className="w-12 h-12 mx-auto mb-4 opacity-30" />
+            <p className="font-bold uppercase tracking-widest text-sm">No bookings found</p>
+            <button
+              onClick={() => navigate('/dashboard')}
+              className="mt-6 px-6 py-3 bg-black text-white rounded-2xl text-xs font-black uppercase tracking-widest"
+            >
+              Book a Resource
+            </button>
+          </div>
+        ) : (
+          <AnimatePresence>
+            <div className="space-y-4">
+              {filtered.map((booking, i) => {
+                const cfg = statusConfig[booking.status] || statusConfig.Pending;
+                const canCancel = ["Pending", "Approved"].includes(booking.status);
+
+                return (
+                  <motion.div
+                    key={booking.id}
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -20 }}
+                    transition={{ delay: i * 0.05 }}
+                    className="bg-white border border-slate-100 rounded-3xl p-6 hover:shadow-md transition-all"
+                  >
+                    <div className="flex justify-between items-start gap-4">
+                      <div className="flex-1">
+
+                        {/* Resource name + status badge */}
+                        <div className="flex items-center gap-3 mb-1 flex-wrap">
+                          <h3 className="text-lg font-black uppercase tracking-tight">
+                            {booking.resource_name}
+                          </h3>
+                          <span className={`text-[10px] px-3 py-1 rounded-full border font-black uppercase tracking-widest ${cfg.color}`}>
+                            {cfg.icon} {booking.status}
+                          </span>
+                        </div>
+
+                        <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4">
+                          {booking.resource_type}
+                        </p>
+
+                        {/* Booking details */}
+                        <div className="flex flex-wrap gap-4 text-sm text-slate-500 font-bold">
+                          <span className="flex items-center gap-1.5">
+                            <Calendar className="w-4 h-4 text-slate-300" />
+                            {new Date(booking.booking_date).toLocaleDateString('en-IN', { 
+                              weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
+                            })}
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <Clock className="w-4 h-4 text-slate-300" />
+                            {booking.start_time} – {booking.end_time}
+                          </span>
+                          {booking.location && (
+                            <span className="flex items-center gap-1.5">
+                              <MapPin className="w-4 h-4 text-slate-300" />
+                              {booking.location}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Rejection reason */}
+                        {booking.rejection_reason && (
+                          <div className="mt-3 text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-2 font-bold">
+                            ❌ Reason: {booking.rejection_reason}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Action buttons */}
+                      <div className="flex flex-col gap-2 shrink-0">
+                        <button
+                          onClick={() => handleReceipt(booking)}
+                          className="text-xs px-4 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-100 font-bold uppercase tracking-widest transition-all"
+                        >
+                          🖨️ Receipt
+                        </button>
+                        {canCancel && (
+                          <button
+                            onClick={() => handleCancel(booking.id)}
+                            className="text-xs px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-500 border border-red-100 font-bold uppercase tracking-widest transition-all flex items-center gap-1 justify-center"
+                          >
+                            <X className="w-3 h-3" /> Cancel
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+          </AnimatePresence>
+        )}
+      </div>
+    </div>
+  );
+}
